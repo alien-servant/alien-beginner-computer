@@ -83,10 +83,12 @@
       <button type="button" data-cmd="=01x1">=01x1</button>
       <button type="button" data-cmd="=data">=data</button>
       <button type="button" data-cmd="=antenna">=antenna</button>
+      <button type="button" data-cmd="=data packet">=data packet</button>
+      <button type="button" data-cmd="=listen">=listen</button>
     </div>
     <div id="dataMenu" hidden>
       <h3>=data &mdash; Virtual antenna</h3>
-      <p class="small">Pick a frequency and how long. The Enter button sends it out on whatever device this page is open on: a tone out through that device's speaker or headphones, and a vibration out through that device's vibration motor if that device and browser allow it. It does not send radio, and it does not reach another device.</p>
+      <p class="small">Pick a frequency and how long. The Enter button sends it out on whatever device this page is open on: a tone out through that device's speaker or headphones, and a vibration out through that device's vibration motor if that device and browser allow it. It does not send radio, and it does not reach another device by itself. A packet is different: the other device listens with its microphone for the packet tone through the air, and when it hears it, all its pixels turn red.</p>
       <label>Frequency, in Hz
         <input type="number" id="freqNum" min="1" max="20000" value="432">
       </label>
@@ -116,6 +118,14 @@
           <option value="double">Double pulse</option>
         </select>
       </label>
+      <label>Packet frequency, in Hz
+        <input type="number" id="packetFreq" min="50" max="5000" value="1000">
+      </label>
+      <p id="listenStatus">Receiver: not listening.</p>
+      <div class="row">
+        <button id="listenBtn" class="ghost" type="button">Listen for packet</button>
+        <button id="packetBtn" type="button">Send packet</button>
+      </div>
       <p id="dataStatus">Not sending.</p>
       <div class="row">
         <button id="dataEnter" type="button">Enter</button>
@@ -133,7 +143,8 @@
       Read a pixel: <code>=p10xp1</code> with no number after it shows pixel 1.<br>
       Join actions with <code>+</code>: <code>=p10xp1=16711680+p10xp2=65280</code><br>
       <code>=alienx</code> creates this terminal. <code>=01x1</code> clears the display, <code>=01x2</code> fills it white, <code>=01x3</code> stripes, <code>=01x4</code> checkerboard, <code>=01x5</code> diagonal. <code>=10xdemo</code> runs a small program inside the terminal. Colour names also work: <code>=p10xp1=red</code><br>
-      <code>=data</code> opens a small vibration/frequency menu in the terminal. Pick a frequency, pick how long, hit Enter to send it out. <code>=antenna</code> is the virtual antenna: the code controls what frequency and vibration it sends out. <code>=antenna=432</code> sets its frequency. <code>=antennasend</code> sends it out. <code>=antennaoff</code> stops it.
+      <code>=data</code> opens a small vibration/frequency menu in the terminal. Pick a frequency, pick how long, hit Enter to send it out. <code>=antenna</code> is the virtual antenna: the code controls what frequency and vibration it sends out. <code>=antenna=432</code> sets its frequency. <code>=antennasend</code> sends it out. <code>=antennaoff</code> stops it.<br>
+      <code>=data packet</code> sends a packet at the packet frequency (1000 Hz unless you change it, or <code>=data packet=1500</code>). <code>=listen</code> makes this device listen with its microphone for a packet tone through the air. When a listening device hears the packet, all 1,440,000 of its pixels turn red. <code>=stoplisten</code> stops listening.
     </div>
   </section>
 
@@ -364,6 +375,7 @@
     print("=alienx  creates the terminal. =01x1 clear, =01x2 white, =01x3 stripes, =01x4 checker, =01x5 diagonal.");
     print("=10xdemo runs a program. clear clears this log only. status shows the display.", "dim");
     print("=data opens the vibration/frequency menu in this terminal.", "dim");
+    print("=data packet sends a packet at 1000 Hz for 2 seconds, vibration double pulse. =listen listens for it and turns all pixels red.", "dim");
     print("=antenna is the virtual antenna. =antenna=432 sets its frequency. =antennasend sends it out. =antennaoff stops it.", "dim");
   }
   // ---- =data vibration / frequency menu ----
@@ -470,6 +482,103 @@
       }, ms);
     }
   }
+  // ---- =data packet + virtual receiver (listens by microphone) ----
+  var listenCtx = null, listenStream = null, listenAnalyser = null, listenTimer = null;
+  var listenHits = 0, listenCooldownUntil = 0;
+  function packetFreq(){
+    var n = parseInt(document.getElementById("packetFreq").value, 10);
+    return (n >= 50 && n <= 5000) ? n : 1000;
+  }
+  function sendPacket(freq){
+    stopData(true);
+    if (!freq) freq = packetFreq();
+    if (freq < 50 || freq > 5000){ print("Packet frequency must be 50 to 5000 Hz.", "err"); return; }
+    document.getElementById("packetFreq").value = freq;
+    setFreq(freq);
+    var status = "=data packet — sending packet at " + freq + " Hz for 2 seconds";
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      dataCtx = new AC();
+      if (dataCtx.state === "suspended" && dataCtx.resume){ dataCtx.resume(); }
+      dataOsc = dataCtx.createOscillator();
+      var gain = dataCtx.createGain();
+      gain.gain.value = 0.35;
+      dataOsc.type = "sine";
+      dataOsc.frequency.value = freq;
+      dataOsc.connect(gain); gain.connect(dataCtx.destination);
+      dataOsc.start();
+      status += " — tone on";
+    } catch (e) { status += " — tone could not start on this device"; }
+    if (navigator.vibrate){ try { navigator.vibrate([400, 200, 400]); status += " — vibrating"; } catch (e) {} }
+    document.getElementById("dataStatus").textContent = status + ".";
+    updateAntenna("Sending out");
+    print(status + ". The receiving device must be listening, close enough to hear the tone.", "ok");
+    dataTimer = setTimeout(function(){
+      stopData(true);
+      document.getElementById("dataStatus").textContent = "Packet sent at " + freq + " Hz.";
+    }, 2000);
+  }
+  function packetReceived(freq){
+    var now = Date.now();
+    if (now < listenCooldownUntil) return;
+    listenCooldownUntil = now + 3000;
+    setAll(16711680);
+    updateAntenna("Packet received — all red");
+    document.getElementById("listenStatus").textContent = "Receiver: packet heard at about " + Math.round(freq) + " Hz — all pixels red.";
+    print("Packet received at about " + Math.round(freq) + " Hz — all 1,440,000 pixels turned red.", "ok");
+    if (navigator.vibrate){ try { navigator.vibrate([300, 100, 300]); } catch (e) {} }
+  }
+  function startListen(){
+    if (listenTimer){ print("Already listening for a packet.", "dim"); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+      print("This device/browser does not allow microphone listening.", "err");
+      document.getElementById("listenStatus").textContent = "Receiver: microphone not allowed on this device/browser.";
+      return;
+    }
+    document.getElementById("listenStatus").textContent = "Receiver: asking for the microphone…";
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function(stream){
+      listenStream = stream;
+      var AC = window.AudioContext || window.webkitAudioContext;
+      listenCtx = new AC();
+      if (listenCtx.state === "suspended" && listenCtx.resume){ listenCtx.resume(); }
+      var src = listenCtx.createMediaStreamSource(stream);
+      listenAnalyser = listenCtx.createAnalyser();
+      listenAnalyser.fftSize = 4096;
+      listenAnalyser.smoothingTimeConstant = 0.2;
+      src.connect(listenAnalyser);
+      var bins = new Uint8Array(listenAnalyser.frequencyBinCount);
+      listenHits = 0;
+      document.getElementById("listenStatus").textContent = "Receiver: listening for a packet at " + packetFreq() + " Hz. Play =data packet on the other device, close enough to hear it.";
+      print("Listening for a packet at " + packetFreq() + " Hz. The other device must play =data packet close enough for this microphone to hear it.", "ok");
+      listenTimer = setInterval(function(){
+        listenAnalyser.getByteFrequencyData(bins);
+        var target = packetFreq();
+        var binHz = listenCtx.sampleRate / listenAnalyser.fftSize;
+        var lo = Math.max(1, Math.floor((target - 60) / binHz));
+        var hi = Math.min(bins.length - 1, Math.ceil((target + 60) / binHz));
+        var peak = 0, peakBin = lo;
+        for (var b = lo; b <= hi; b++){ if (bins[b] > peak){ peak = bins[b]; peakBin = b; } }
+        // Strong, narrow tone near the packet frequency, held briefly.
+        if (peak >= 160){ listenHits++; } else { listenHits = 0; }
+        if (listenHits >= 3){
+          listenHits = 0;
+          packetReceived(peakBin * binHz);
+        }
+      }, 100);
+    }).catch(function(){
+      document.getElementById("listenStatus").textContent = "Receiver: microphone was not allowed.";
+      print("Microphone was not allowed, so this device cannot listen for a packet. Allow the microphone and try =listen again.", "err");
+    });
+  }
+  function stopListen(){
+    if (listenTimer){ clearInterval(listenTimer); listenTimer = null; }
+    if (listenStream){ listenStream.getTracks().forEach(function(t){ t.stop(); }); listenStream = null; }
+    if (listenCtx){ try { listenCtx.close(); } catch (e) {} listenCtx = null; }
+    listenAnalyser = null;
+    document.getElementById("listenStatus").textContent = "Receiver: not listening.";
+    var lb = document.getElementById("listenBtn"); if (lb) lb.textContent = "Listen for packet";
+    print("Stopped listening.", "dim");
+  }
   function run01(n){
     if (n === 1){ setAll(0); print("=01x1 — display cleared. All 1,440,000 pixels are black.", "ok"); }
     else if (n === 2){ setAll(MAXRGB); print("=01x2 — display filled white.", "ok"); }
@@ -551,6 +660,20 @@
       return;
     }
     if (low === "=antennaoff" || low === "antennaoff" || low === "=antennastop" || low === "antennastop"){ stopData(false); print("Virtual antenna stopped.", "dim"); return; }
+    // =data packet + listening, on both devices
+    var mPacket = /^=?data\s+packet(?:[=\s]+(\d+))?$/.exec(low);
+    if (mPacket){ sendPacket(mPacket[1] ? parseInt(mPacket[1], 10) : undefined); return; }
+    if (low === "=datapacket" || low === "datapacket"){ sendPacket(undefined); return; }
+    var mPacketSet = /^=?packet=(\d+)$/.exec(low);
+    if (mPacketSet){
+      var pf = parseInt(mPacketSet[1], 10);
+      if (pf < 50 || pf > 5000){ print("Packet frequency must be 50 to 5000 Hz.", "err"); return; }
+      document.getElementById("packetFreq").value = pf;
+      print("Packet frequency set to " + pf + " Hz. =data packet will send at " + pf + " Hz, and =listen will listen for " + pf + " Hz.", "ok");
+      return;
+    }
+    if (low === "=listen" || low === "listen"){ startListen(); return; }
+    if (low === "=stoplisten" || low === "stoplisten"){ stopListen(); return; }
     var m01 = /^=?01x(\d+)$/.exec(low);
     if (m01){ run01(parseInt(m01[1], 10)); return; }
     var m10 = /^=?10x([a-z]+)$/.exec(low);
@@ -681,6 +804,11 @@
     b.addEventListener("click", function(){ setFreq(parseInt(b.getAttribute("data-freq"), 10)); });
   });
   document.getElementById("dataEnter").addEventListener("click", startData);
+  document.getElementById("packetBtn").addEventListener("click", function(){ sendPacket(undefined); });
+  document.getElementById("listenBtn").addEventListener("click", function(){
+    if (listenTimer){ stopListen(); document.getElementById("listenBtn").textContent = "Listen for packet"; }
+    else { startListen(); document.getElementById("listenBtn").textContent = "Stop listening"; }
+  });
   document.getElementById("dataPattern").addEventListener("change", function(){ updateAntenna(document.getElementById("antenna").classList.contains("sending") ? "Sending out" : "Idle"); });
   document.getElementById("dataKind").addEventListener("change", function(){ updateAntenna(document.getElementById("antenna").classList.contains("sending") ? "Sending out" : "Idle"); });
   document.getElementById("dataStop").addEventListener("click", function(){ stopData(false); });
