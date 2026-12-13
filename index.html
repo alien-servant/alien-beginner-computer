@@ -36,6 +36,14 @@
   .sliders input[type=range]{width:100%}
   .small{font-size:13px;color:#ffb3b3}
   .lang{background:#000;border:1px solid #5c0d0d;border-radius:8px;padding:10px 12px;font-size:14px;line-height:1.65}
+  #dataMenu{background:#000;border:1px solid #7a1010;border-radius:8px;padding:10px 12px;margin-top:10px}
+  #dataMenu h3{margin:0 0 6px;font-size:16px;color:#ff6b6b}
+  #dataMenu label{display:block;font-size:14px;margin:8px 0}
+  #dataMenu input[type=number],#dataMenu select{width:100%;margin-top:4px}
+  #dataMenu input[type=range]{width:100%}
+  #dataMenu .presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  #dataMenu .presets button{background:#2a0808;border:1px solid #7a1010;font-weight:normal;font-size:13px;padding:7px 9px}
+  #dataStatus{font-family:Consolas,Menlo,monospace;font-size:13px;color:#ffd24d;margin:8px 0 0}
   footer{padding:0 18px 22px;color:#c98a8a;font-size:13px;max-width:1200px;margin:0 auto}
 </style>
 </head>
@@ -64,6 +72,45 @@
       <button type="button" data-cmd="=p10xp1">=p10xp1</button>
       <button type="button" data-cmd="=10xdemo">=10xdemo</button>
       <button type="button" data-cmd="=01x1">=01x1</button>
+      <button type="button" data-cmd="=data">=data</button>
+    </div>
+    <div id="dataMenu" hidden>
+      <h3>=data &mdash; Vibration / Frequency</h3>
+      <p class="small">Pick a frequency and how long. Hit Enter to send it out from this device: a tone through its speaker or headphones, and a vibration if this device can vibrate. It does not send radio, and it does not reach another device.</p>
+      <label>Frequency, in Hz
+        <input type="number" id="freqNum" min="1" max="20000" value="432">
+      </label>
+      <input type="range" id="freqRange" min="20" max="2000" value="432" aria-label="Frequency slider">
+      <div class="presets" aria-label="Frequency presets">
+        <button type="button" data-freq="100">100 Hz</button>
+        <button type="button" data-freq="432">432 Hz</button>
+        <button type="button" data-freq="528">528 Hz</button>
+        <button type="button" data-freq="1000">1000 Hz</button>
+        <button type="button" data-freq="8000">8000 Hz</button>
+      </div>
+      <label>How long, in seconds
+        <input type="number" id="dataSecs" min="1" max="30" value="3">
+      </label>
+      <label>What to send
+        <select id="dataKind">
+          <option value="both">Tone + vibration</option>
+          <option value="tone">Tone only</option>
+          <option value="vibrate">Vibration only</option>
+        </select>
+      </label>
+      <label>Vibration pattern
+        <select id="dataPattern">
+          <option value="steady">Steady</option>
+          <option value="pulse">Pulse on and off</option>
+          <option value="double">Double pulse</option>
+        </select>
+      </label>
+      <p id="dataStatus">Not sending.</p>
+      <div class="row">
+        <button id="dataEnter" type="button">Enter</button>
+        <button id="dataStop" class="ghost" type="button">Stop</button>
+        <button id="dataClose" class="ghost" type="button">Close menu</button>
+      </div>
     </div>
     <h2 style="margin-top:16px">The = language, in plain words</h2>
     <div class="lang">
@@ -74,7 +121,8 @@
       Combinations: <code>=p10xp1xp2xp3=255</code> sets pixels 1, 2 and 3. <code>=p10xp1-p5=255</code> sets pixels 1 to 5. <code>=p10xall=0</code> sets every pixel.<br>
       Read a pixel: <code>=p10xp1</code> with no number after it shows pixel 1.<br>
       Join actions with <code>+</code>: <code>=p10xp1=16711680+p10xp2=65280</code><br>
-      <code>=alienx</code> creates this terminal. <code>=01x1</code> clears the display, <code>=01x2</code> fills it white, <code>=01x3</code> stripes, <code>=01x4</code> checkerboard, <code>=01x5</code> diagonal. <code>=10xdemo</code> runs a small program inside the terminal. Colour names also work: <code>=p10xp1=red</code>
+      <code>=alienx</code> creates this terminal. <code>=01x1</code> clears the display, <code>=01x2</code> fills it white, <code>=01x3</code> stripes, <code>=01x4</code> checkerboard, <code>=01x5</code> diagonal. <code>=10xdemo</code> runs a small program inside the terminal. Colour names also work: <code>=p10xp1=red</code><br>
+      <code>=data</code> opens a small vibration/frequency menu in the terminal. Pick a frequency, pick how long, hit Enter to send it out.
     </div>
   </section>
 
@@ -299,6 +347,81 @@
     print("Join with + : =p10xp1=16711680+p10xp2=65280");
     print("=alienx  creates the terminal. =01x1 clear, =01x2 white, =01x3 stripes, =01x4 checker, =01x5 diagonal.");
     print("=10xdemo runs a program. clear clears this log only. status shows the display.", "dim");
+    print("=data opens the vibration/frequency menu in this terminal.", "dim");
+  }
+  // ---- =data vibration / frequency menu ----
+  var dataCtx = null, dataOsc = null, dataTimer = null;
+  function dataMenuEl(){ return document.getElementById("dataMenu"); }
+  function setFreq(n){
+    n = Math.max(1, Math.min(20000, Math.round(n) || 432));
+    document.getElementById("freqNum").value = n;
+    document.getElementById("freqRange").value = Math.max(20, Math.min(2000, n));
+  }
+  function openDataMenu(freq){
+    if (typeof freq === "number") setFreq(freq);
+    dataMenuEl().hidden = false;
+    print("=data — vibration/frequency menu open. Pick a frequency, pick how long, then hit Enter.", "ok");
+    document.getElementById("freqNum").focus();
+  }
+  function stopData(silent){
+    if (dataTimer){ clearTimeout(dataTimer); dataTimer = null; }
+    if (dataOsc){ try { dataOsc.stop(); } catch (e) {} dataOsc = null; }
+    if (dataCtx){ try { dataCtx.close(); } catch (e) {} dataCtx = null; }
+    if (navigator.vibrate){ try { navigator.vibrate(0); } catch (e) {} }
+    if (!silent){
+      document.getElementById("dataStatus").textContent = "Stopped.";
+      print("Stopped.", "dim");
+    }
+  }
+  function startData(){
+    stopData(true);
+    var freq = parseInt(document.getElementById("freqNum").value, 10);
+    var secs = parseInt(document.getElementById("dataSecs").value, 10);
+    var kind = document.getElementById("dataKind").value;
+    var pattern = document.getElementById("dataPattern").value;
+    if (!freq || freq < 1 || freq > 20000){ print("Frequency must be 1 to 20000 Hz.", "err"); return; }
+    if (!secs || secs < 1 || secs > 30){ print("How long must be 1 to 30 seconds.", "err"); return; }
+    setFreq(freq);
+    var ms = secs * 1000, status = "Sending " + freq + " Hz for " + secs + " seconds";
+    // Vibration: this device's own motor only, where the browser allows it.
+    var vibrated = false;
+    if (kind !== "tone" && navigator.vibrate){
+      var pat;
+      if (pattern === "pulse"){
+        pat = [];
+        for (var t = 0; t < ms; t += 500) pat.push(300, 200);
+      } else if (pattern === "double"){
+        pat = [400, 200, 400];
+      } else {
+        pat = [ms];
+      }
+      try { vibrated = !!navigator.vibrate(pat); } catch (e) { vibrated = false; }
+    }
+    // Tone: this device's speaker/headphones only.
+    if (kind !== "vibrate"){
+      try {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        dataCtx = new AC();
+        dataOsc = dataCtx.createOscillator();
+        var gain = dataCtx.createGain();
+        gain.gain.value = 0.2;
+        dataOsc.type = "sine";
+        dataOsc.frequency.value = freq;
+        dataOsc.connect(gain); gain.connect(dataCtx.destination);
+        dataOsc.start();
+        status += " — tone on";
+      } catch (e) {
+        status += " — tone could not start on this device";
+      }
+    }
+    if (kind !== "tone") status += vibrated ? " — vibrating" : " — this device did not vibrate";
+    document.getElementById("dataStatus").textContent = status + ".";
+    print(status + ".", "ok");
+    dataTimer = setTimeout(function(){
+      stopData(true);
+      document.getElementById("dataStatus").textContent = "Done: " + freq + " Hz for " + secs + " seconds.";
+      print("Done: " + freq + " Hz for " + secs + " seconds.", "ok");
+    }, ms);
   }
   function run01(n){
     if (n === 1){ setAll(0); print("=01x1 — display cleared. All 1,440,000 pixels are black.", "ok"); }
@@ -356,6 +479,9 @@
       print("=alienx — terminal created from virtual pixels. 1200 x 1200 pixels ready. Type help to see the commands.", "ok");
       return;
     }
+    var mData = /^=?data(\d+)?$/.exec(low);
+    if (mData){ openDataMenu(mData[1] ? parseInt(mData[1], 10) : undefined); return; }
+    if (low === "=dataclose" || low === "dataclose"){ dataMenuEl().hidden = true; print("=data menu closed.", "dim"); return; }
     var m01 = /^=?01x(\d+)$/.exec(low);
     if (m01){ run01(parseInt(m01[1], 10)); return; }
     var m10 = /^=?10x([a-z]+)$/.exec(low);
@@ -478,6 +604,18 @@
     var p = parseInt(this.value, 10);
     if (p >= 1 && p <= TOTAL){ selected = p; render(); }
   });
+
+  // =data menu wiring
+  document.getElementById("freqNum").addEventListener("change", function(){ setFreq(parseInt(this.value, 10) || 432); });
+  document.getElementById("freqRange").addEventListener("input", function(){ setFreq(parseInt(this.value, 10)); });
+  document.querySelectorAll("#dataMenu .presets button").forEach(function(b){
+    b.addEventListener("click", function(){ setFreq(parseInt(b.getAttribute("data-freq"), 10)); });
+  });
+  document.getElementById("dataEnter").addEventListener("click", startData);
+  document.getElementById("dataStop").addEventListener("click", function(){ stopData(false); });
+  document.getElementById("dataClose").addEventListener("click", function(){ stopData(true); dataMenuEl().hidden = true; });
+  document.getElementById("freqNum").addEventListener("keydown", function(e){ if (e.key === "Enter"){ e.preventDefault(); startData(); } });
+  document.getElementById("dataSecs").addEventListener("keydown", function(e){ if (e.key === "Enter"){ e.preventDefault(); startData(); } });
 
   // ---- start ----
   loadSaved();
