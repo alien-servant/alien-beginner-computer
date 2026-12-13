@@ -35,6 +35,15 @@
   .sliders{display:grid;grid-template-columns:52px 1fr 44px;gap:8px;align-items:center;margin-top:10px;font-size:14px}
   .sliders input[type=range]{width:100%}
   .small{font-size:13px;color:#ffb3b3}
+  .antenna{display:flex;gap:12px;align-items:center;background:#000;border:1px solid #7a1010;border-radius:8px;padding:10px 12px;margin-bottom:10px}
+  .ant-rings{position:relative;width:64px;height:64px;flex:none}
+  .ant-rings i{position:absolute;left:50%;top:50%;width:10px;height:10px;background:#ff2b2b;border-radius:50%;transform:translate(-50%,-50%)}
+  .ant-rings span{position:absolute;left:50%;top:50%;border:2px solid #ff6b6b;border-radius:50%;transform:translate(-50%,-50%);opacity:0}
+  .antenna.sending .ant-rings span{animation:ringPulse 1s infinite}
+  .antenna.sending .ant-rings span:nth-child(2){animation-delay:.33s}
+  .antenna.sending .ant-rings span:nth-child(3){animation-delay:.66s}
+  @keyframes ringPulse{0%{width:12px;height:12px;opacity:.9}100%{width:62px;height:62px;opacity:0}}
+  #antennaReadout{font-family:Consolas,Menlo,monospace;font-size:13px;line-height:1.5}
   .lang{background:#000;border:1px solid #5c0d0d;border-radius:8px;padding:10px 12px;font-size:14px;line-height:1.65}
   #dataMenu{background:#000;border:1px solid #7a1010;border-radius:8px;padding:10px 12px;margin-top:10px}
   #dataMenu h3{margin:0 0 6px;font-size:16px;color:#ff6b6b}
@@ -73,9 +82,10 @@
       <button type="button" data-cmd="=10xdemo">=10xdemo</button>
       <button type="button" data-cmd="=01x1">=01x1</button>
       <button type="button" data-cmd="=data">=data</button>
+      <button type="button" data-cmd="=antenna">=antenna</button>
     </div>
     <div id="dataMenu" hidden>
-      <h3>=data &mdash; Vibration / Frequency</h3>
+      <h3>=data &mdash; Virtual antenna</h3>
       <p class="small">Pick a frequency and how long. The Enter button sends it out on whatever device this page is open on: a tone out through that device's speaker or headphones, and a vibration out through that device's vibration motor if that device and browser allow it. It does not send radio, and it does not reach another device.</p>
       <label>Frequency, in Hz
         <input type="number" id="freqNum" min="1" max="20000" value="432">
@@ -123,13 +133,18 @@
       Read a pixel: <code>=p10xp1</code> with no number after it shows pixel 1.<br>
       Join actions with <code>+</code>: <code>=p10xp1=16711680+p10xp2=65280</code><br>
       <code>=alienx</code> creates this terminal. <code>=01x1</code> clears the display, <code>=01x2</code> fills it white, <code>=01x3</code> stripes, <code>=01x4</code> checkerboard, <code>=01x5</code> diagonal. <code>=10xdemo</code> runs a small program inside the terminal. Colour names also work: <code>=p10xp1=red</code><br>
-      <code>=data</code> opens a small vibration/frequency menu in the terminal. Pick a frequency, pick how long, hit Enter to send it out.
+      <code>=data</code> opens a small vibration/frequency menu in the terminal. Pick a frequency, pick how long, hit Enter to send it out. <code>=antenna</code> is the virtual antenna: the code controls what frequency and vibration it sends out. <code>=antenna=432</code> sets its frequency. <code>=antennasend</code> sends it out. <code>=antennaoff</code> stops it.
     </div>
   </section>
 
   <!-- SCREEN 2: VIRTUAL DISPLAY -->
   <section class="panel" aria-label="Virtual display">
     <h2>Screen 2 &mdash; Virtual Display</h2>
+    <div class="antenna" id="antenna">
+      <div class="ant-rings" aria-hidden="true"><span></span><span></span><span></span><i></i></div>
+      <div><strong>Virtual antenna</strong><div id="antennaReadout">Frequency: 432 Hz &mdash; Pattern: Steady &mdash; Idle</div></div>
+    </div>
+    <p class="small">The virtual antenna is a picture on this page. The code controls what frequency and vibration it sends out, as a tone and vibration on the device this page is open on. It does not use the device's real antenna and does not send radio.</p>
     <p>1200 &times; 1200 virtual pixels. Click the display to pick a pixel. The zoom box makes one pixel big enough to see.</p>
     <canvas id="display" width="1200" height="1200"></canvas>
     <div class="zoomrow">
@@ -349,6 +364,7 @@
     print("=alienx  creates the terminal. =01x1 clear, =01x2 white, =01x3 stripes, =01x4 checker, =01x5 diagonal.");
     print("=10xdemo runs a program. clear clears this log only. status shows the display.", "dim");
     print("=data opens the vibration/frequency menu in this terminal.", "dim");
+    print("=antenna is the virtual antenna. =antenna=432 sets its frequency. =antennasend sends it out. =antennaoff stops it.", "dim");
   }
   // ---- =data vibration / frequency menu ----
   var dataCtx = null, dataOsc = null, dataTimer = null, dataVibTimer = null;
@@ -357,6 +373,7 @@
     n = Math.max(1, Math.min(20000, Math.round(n) || 432));
     document.getElementById("freqNum").value = n;
     document.getElementById("freqRange").value = Math.max(20, Math.min(2000, n));
+    if (typeof updateAntenna === "function" && !document.getElementById("antenna").classList.contains("sending")) updateAntenna("Idle");
   }
   function openDataMenu(freq){
     if (typeof freq === "number") setFreq(freq);
@@ -364,12 +381,23 @@
     print("=data — vibration/frequency menu open. Pick a frequency, pick how long, then hit Enter.", "ok");
     document.getElementById("freqNum").focus();
   }
+  // ---- virtual antenna: a picture on this page, controlled by the code ----
+  function updateAntenna(statusText){
+    var freq = parseInt(document.getElementById("freqNum").value, 10) || 432;
+    var pat = document.getElementById("dataPattern");
+    var patName = pat.options[pat.selectedIndex].text;
+    var sending = statusText === "Sending out";
+    document.getElementById("antenna").classList.toggle("sending", sending);
+    document.getElementById("antennaReadout").textContent =
+      "Frequency: " + freq + " Hz — Pattern: " + patName + " — " + statusText;
+  }
   function stopData(silent){
     if (dataTimer){ clearTimeout(dataTimer); dataTimer = null; }
     if (dataVibTimer){ clearInterval(dataVibTimer); dataVibTimer = null; }
     if (dataOsc){ try { dataOsc.stop(); } catch (e) {} dataOsc = null; }
     if (dataCtx){ try { dataCtx.close(); } catch (e) {} dataCtx = null; }
     if (navigator.vibrate){ try { navigator.vibrate(0); } catch (e) {} }
+    updateAntenna("Idle");
     if (!silent){
       document.getElementById("dataStatus").textContent = "Stopped.";
       print("Stopped.", "dim");
@@ -432,6 +460,7 @@
     }
     if (kind !== "tone") status += vibrated ? " — vibrating" : " — that device did not vibrate";
     document.getElementById("dataStatus").textContent = status + ".";
+    updateAntenna("Sending out");
     print(status + ".", "ok");
     if (!until){
       dataTimer = setTimeout(function(){
@@ -500,6 +529,28 @@
     var mData = /^=?data(\d+)?$/.exec(low);
     if (mData){ openDataMenu(mData[1] ? parseInt(mData[1], 10) : undefined); return; }
     if (low === "=dataclose" || low === "dataclose"){ dataMenuEl().hidden = true; print("=data menu closed.", "dim"); return; }
+    // Virtual antenna, controlled by the code
+    if (low === "=antenna" || low === "antenna"){
+      updateAntenna(document.getElementById("antenna").classList.contains("sending") ? "Sending out" : "Idle");
+      print("Virtual antenna: " + document.getElementById("antennaReadout").textContent + ". Set it with =antenna=432, send it with =antennasend, stop it with =antennaoff.", "ok");
+      return;
+    }
+    var mAnt = /^=?antenna=(\d+)(?:[,\s]+(\d+))?$/.exec(low);
+    if (mAnt){
+      setFreq(parseInt(mAnt[1], 10));
+      if (mAnt[2]) document.getElementById("dataSecs").value = Math.max(1, Math.min(30, parseInt(mAnt[2], 10)));
+      updateAntenna("Idle");
+      print("Virtual antenna set to " + document.getElementById("freqNum").value + " Hz.", "ok");
+      return;
+    }
+    var mAnt2 = /^=?antenna(\d+)$/.exec(low);
+    if (mAnt2){ setFreq(parseInt(mAnt2[1], 10)); updateAntenna("Idle"); print("Virtual antenna set to " + document.getElementById("freqNum").value + " Hz.", "ok"); return; }
+    if (low === "=antennasend" || low === "antennasend" || low === "=antennago" || low === "antennago"){
+      print("Virtual antenna sending out.", "ok");
+      startData();
+      return;
+    }
+    if (low === "=antennaoff" || low === "antennaoff" || low === "=antennastop" || low === "antennastop"){ stopData(false); print("Virtual antenna stopped.", "dim"); return; }
     var m01 = /^=?01x(\d+)$/.exec(low);
     if (m01){ run01(parseInt(m01[1], 10)); return; }
     var m10 = /^=?10x([a-z]+)$/.exec(low);
@@ -630,6 +681,8 @@
     b.addEventListener("click", function(){ setFreq(parseInt(b.getAttribute("data-freq"), 10)); });
   });
   document.getElementById("dataEnter").addEventListener("click", startData);
+  document.getElementById("dataPattern").addEventListener("change", function(){ updateAntenna(document.getElementById("antenna").classList.contains("sending") ? "Sending out" : "Idle"); });
+  document.getElementById("dataKind").addEventListener("change", function(){ updateAntenna(document.getElementById("antenna").classList.contains("sending") ? "Sending out" : "Idle"); });
   document.getElementById("dataStop").addEventListener("click", function(){ stopData(false); });
   document.getElementById("dataClose").addEventListener("click", function(){ stopData(true); dataMenuEl().hidden = true; });
   document.getElementById("freqNum").addEventListener("keydown", function(e){ if (e.key === "Enter"){ e.preventDefault(); startData(); } });
@@ -639,6 +692,7 @@
   loadSaved();
   render();
   syncSliders(16711680);
+  updateAntenna("Idle");
   print("Alien Beginner Computer is ready.", "ok");
   print("Two screens: this terminal, and the virtual display.");
   print("Try: =p10xp1=16711680  (pixel 1, red)");
