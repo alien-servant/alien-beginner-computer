@@ -76,7 +76,7 @@
     </div>
     <div id="dataMenu" hidden>
       <h3>=data &mdash; Vibration / Frequency</h3>
-      <p class="small">Pick a frequency and how long. The Enter button sends it out from this device: a tone through its speaker or headphones, and a vibration if this device can vibrate. It does not send radio, and it does not reach another device.</p>
+      <p class="small">Pick a frequency and how long. The Enter button sends it out on whatever device this page is open on: a tone out through that device's speaker or headphones, and a vibration out through that device's vibration motor if that device and browser allow it. It does not send radio, and it does not reach another device.</p>
       <label>Frequency, in Hz
         <input type="number" id="freqNum" min="1" max="20000" value="432">
       </label>
@@ -415,6 +415,9 @@
       try {
         var AC = window.AudioContext || window.webkitAudioContext;
         dataCtx = new AC();
+        // Phones and tablets often start audio suspended until a tap:
+        // Enter is that tap, so wake it up on this device.
+        if (dataCtx.state === "suspended" && dataCtx.resume){ dataCtx.resume(); }
         dataOsc = dataCtx.createOscillator();
         var gain = dataCtx.createGain();
         gain.gain.value = 0.35;
@@ -427,7 +430,7 @@
         status += " — tone could not start on this device";
       }
     }
-    if (kind !== "tone") status += vibrated ? " — vibrating" : " — this device did not vibrate";
+    if (kind !== "tone") status += vibrated ? " — vibrating" : " — that device did not vibrate";
     document.getElementById("dataStatus").textContent = status + ".";
     print(status + ".", "ok");
     if (!until){
