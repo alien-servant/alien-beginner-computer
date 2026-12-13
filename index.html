@@ -76,7 +76,7 @@
     </div>
     <div id="dataMenu" hidden>
       <h3>=data &mdash; Vibration / Frequency</h3>
-      <p class="small">Pick a frequency and how long. Hit Enter to send it out from this device: a tone through its speaker or headphones, and a vibration if this device can vibrate. It does not send radio, and it does not reach another device.</p>
+      <p class="small">Pick a frequency and how long. The Enter button sends it out from this device: a tone through its speaker or headphones, and a vibration if this device can vibrate. It does not send radio, and it does not reach another device.</p>
       <label>Frequency, in Hz
         <input type="number" id="freqNum" min="1" max="20000" value="432">
       </label>
@@ -91,6 +91,7 @@
       <label>How long, in seconds
         <input type="number" id="dataSecs" min="1" max="30" value="3">
       </label>
+      <label><input type="checkbox" id="dataUntil" style="width:auto"> Keep sending until I hit Stop</label>
       <label>What to send
         <select id="dataKind">
           <option value="both">Tone + vibration</option>
@@ -350,7 +351,7 @@
     print("=data opens the vibration/frequency menu in this terminal.", "dim");
   }
   // ---- =data vibration / frequency menu ----
-  var dataCtx = null, dataOsc = null, dataTimer = null;
+  var dataCtx = null, dataOsc = null, dataTimer = null, dataVibTimer = null;
   function dataMenuEl(){ return document.getElementById("dataMenu"); }
   function setFreq(n){
     n = Math.max(1, Math.min(20000, Math.round(n) || 432));
@@ -365,6 +366,7 @@
   }
   function stopData(silent){
     if (dataTimer){ clearTimeout(dataTimer); dataTimer = null; }
+    if (dataVibTimer){ clearInterval(dataVibTimer); dataVibTimer = null; }
     if (dataOsc){ try { dataOsc.stop(); } catch (e) {} dataOsc = null; }
     if (dataCtx){ try { dataCtx.close(); } catch (e) {} dataCtx = null; }
     if (navigator.vibrate){ try { navigator.vibrate(0); } catch (e) {} }
@@ -382,20 +384,31 @@
     if (!freq || freq < 1 || freq > 20000){ print("Frequency must be 1 to 20000 Hz.", "err"); return; }
     if (!secs || secs < 1 || secs > 30){ print("How long must be 1 to 30 seconds.", "err"); return; }
     setFreq(freq);
-    var ms = secs * 1000, status = "Sending " + freq + " Hz for " + secs + " seconds";
+    var ms = secs * 1000, until = document.getElementById("dataUntil").checked;
+    var status = "Sending " + freq + " Hz out" + (until ? " until Stop" : " for " + secs + " seconds");
     // Vibration: this device's own motor only, where the browser allows it.
     var vibrated = false;
     if (kind !== "tone" && navigator.vibrate){
-      var pat;
-      if (pattern === "pulse"){
-        pat = [];
-        for (var t = 0; t < ms; t += 500) pat.push(300, 200);
-      } else if (pattern === "double"){
-        pat = [400, 200, 400];
+      if (until){
+        // Keep the motor going until Stop: re-send the pattern on a timer.
+        var untilPat = pattern === "pulse" ? [300, 200] : pattern === "double" ? [400, 200, 400] : [30000];
+        var untilGap = pattern === "pulse" ? 500 : pattern === "double" ? 1000 : 30000;
+        try {
+          vibrated = !!navigator.vibrate(untilPat);
+          dataVibTimer = setInterval(function(){ try { navigator.vibrate(untilPat); } catch (e) {} }, untilGap);
+        } catch (e) { vibrated = false; }
       } else {
-        pat = [ms];
+        var pat;
+        if (pattern === "pulse"){
+          pat = [];
+          for (var t = 0; t < ms; t += 500) pat.push(300, 200);
+        } else if (pattern === "double"){
+          pat = [400, 200, 400];
+        } else {
+          pat = [ms];
+        }
+        try { vibrated = !!navigator.vibrate(pat); } catch (e) { vibrated = false; }
       }
-      try { vibrated = !!navigator.vibrate(pat); } catch (e) { vibrated = false; }
     }
     // Tone: this device's speaker/headphones only.
     if (kind !== "vibrate"){
@@ -404,7 +417,7 @@
         dataCtx = new AC();
         dataOsc = dataCtx.createOscillator();
         var gain = dataCtx.createGain();
-        gain.gain.value = 0.2;
+        gain.gain.value = 0.35;
         dataOsc.type = "sine";
         dataOsc.frequency.value = freq;
         dataOsc.connect(gain); gain.connect(dataCtx.destination);
@@ -417,11 +430,13 @@
     if (kind !== "tone") status += vibrated ? " — vibrating" : " — this device did not vibrate";
     document.getElementById("dataStatus").textContent = status + ".";
     print(status + ".", "ok");
-    dataTimer = setTimeout(function(){
-      stopData(true);
-      document.getElementById("dataStatus").textContent = "Done: " + freq + " Hz for " + secs + " seconds.";
-      print("Done: " + freq + " Hz for " + secs + " seconds.", "ok");
-    }, ms);
+    if (!until){
+      dataTimer = setTimeout(function(){
+        stopData(true);
+        document.getElementById("dataStatus").textContent = "Done: " + freq + " Hz for " + secs + " seconds.";
+        print("Done: " + freq + " Hz for " + secs + " seconds.", "ok");
+      }, ms);
+    }
   }
   function run01(n){
     if (n === 1){ setAll(0); print("=01x1 — display cleared. All 1,440,000 pixels are black.", "ok"); }
